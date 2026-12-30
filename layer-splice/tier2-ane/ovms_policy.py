@@ -27,9 +27,10 @@ def build_policy():
     return Policy(calibration[0].tokens.tolist())
 
 
-def export(out_dir: Path) -> Path:
-    policy = build_policy()
-    weights = policy.weights  # (WIDTH, WIDTH) fp16
+def export(out_dir: Path, weights: np.ndarray | None = None) -> Path:
+    if weights is None:
+        policy = build_policy()
+        weights = policy.weights  # (WIDTH, WIDTH) fp16
     if weights.shape != (WIDTH, WIDTH) or weights.dtype != np.float16:
         raise ValueError(f'unexpected tile: {weights.shape} {weights.dtype}')
 
@@ -38,13 +39,14 @@ def export(out_dir: Path) -> Path:
 
     ov.Core()  # warm
     # One matmul: query[1,1,256] @ weights[1,256,256] -> scores[1,1,256], fp16 end to end.
-    w = ops.constant(weights.reshape(1, WIDTH, WIDTH), np.float16, 'weights')
+    # Weights are an INPUT (not a constant) so one deployed IR serves any tile.
+    w = ops.parameter([1, WIDTH, WIDTH], np.float16, 'weights')
     q = ops.parameter([1, 1, WIDTH], np.float16, 'query')
     scores = ops.matmul(q, w, False, False, 'scores')
     # OVMS 2026.5 REST cannot serialize FP16 outputs (even with binary_data_output);
     # convert to FP32 at the boundary so the JSON path works. Compute stays fp16.
     out = ops.convert(scores, np.float32, 'scores_f32')
-    model = ov.Model([out], [q], 'conductor_tile')
+    model = ov.Model([out], [q, w], 'conductor_tile')
     ov.save_model(model, str(out_dir / 'openvino_model.xml'), compress_to_fp16=False)
 
     from hashlib import sha256

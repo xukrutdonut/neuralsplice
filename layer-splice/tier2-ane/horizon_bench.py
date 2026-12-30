@@ -487,6 +487,21 @@ def run(args):
             turns(prompt, tokenizer, args, drafters,
                   lambda ids, mlp: compare(model, ids, eos, (), args, mlp))
             return
+        if args.backend == 'ovms':
+            from tier2_ane.ovms import OVMSConductorBackend
+            from ovms_policy import export as export_ovms
+            if args.coda or args.conductor:
+                raise SystemExit('--backend ovms supports the projection bench only')
+            pack = args.pack or Path('artifacts/ovms-tile')
+            bank = Bank(prompt, 0)
+            export_ovms(pack, bank.weights)
+            backend = OVMSConductorBackend(pack, url=args.ovms_url, model=args.ovms_model)
+            t = clock()
+            with backend.resident(bank.weights, 0, 0) as project:
+                setup_ms = (clock() - t) / 1e6
+                print(json.dumps(dict(backend='ovms-npu', device=0, setup_ms=setup_ms,
+                                      **projection_bench(bank, project))), flush=True)
+            return
         root = args.out or Path(stack.enter_context(tempfile.TemporaryDirectory()))
         backend = AppleConductorBackend(target, root, args.compiler, args.dylib, dual=args.dual, pack=args.pack)
         if args.coda:
@@ -527,7 +542,7 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--replay', type=Path)
     mode.add_argument('--emit', choices=['H17', 'H18G'])
-    mode.add_argument('--backend', choices=['macos', 'H17', 'H18G'])
+    mode.add_argument('--backend', choices=['macos', 'H17', 'H18G', 'ovms'])
     parser.add_argument('--width', type=int, choices=range(1, 8), default=3)
     parser.add_argument('--tokens', type=int, default=64)
     parser.add_argument('--pairs', type=int, default=1, help='counterbalanced pairs after the parity gate')
@@ -542,6 +557,8 @@ if __name__ == '__main__':
     parser.add_argument('--dylib', type=Path, default=Path('horizon.dylib'))
     parser.add_argument('--out', type=Path)
     parser.add_argument('--pack', type=Path)
+    parser.add_argument('--ovms-url', default='http://127.0.0.1:8006')
+    parser.add_argument('--ovms-model', default='conductor-tile-256')
     parser.add_argument('--dual', action='store_true')
     parser.add_argument('--mlp', action='store_true')
     parser.add_argument('--conductor', action='store_true')

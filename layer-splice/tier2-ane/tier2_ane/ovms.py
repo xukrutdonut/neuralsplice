@@ -57,15 +57,31 @@ class OVMSConductorBackend(NpuConductorBackend):
         if not self._active.acquire(blocking=False):
             raise RuntimeError('tile is already resident')
         try:
-            js = json.dumps({'inputs': [{'name': 'Parameter_3', 'shape': [1, 1, WIDTH],
-                                         'datatype': 'FP16'}]}).encode()
+            meta = json.loads(urlopen(f'{self.url}/v2/models/{self.model}',
+                                      timeout=self.timeout).read())
+            inputs = {inp['name']: inp['shape'] for inp in meta.get('inputs', [])}
+            if 'query' not in inputs and len(inputs) >= 2:
+                # IR inputs are auto-named (Parameter_N); map by shape.
+                by_shape = {}
+                for inp in meta.get('inputs', []):
+                    by_shape.setdefault(tuple(inp['shape']), inp['name'])
+                q_name = by_shape.get((1, 1, WIDTH))
+                w_name = by_shape.get((1, WIDTH, WIDTH))
+                if not q_name or not w_name:
+                    raise OVMSUnavailable(f'unexpected model inputs: {inputs}')
+            else:
+                q_name, w_name = 'query', 'weights'
+            js = json.dumps({'inputs': [
+                {'name': q_name, 'shape': [1, 1, WIDTH], 'datatype': 'FP16'},
+                {'name': w_name, 'shape': [1, WIDTH, WIDTH], 'datatype': 'FP16'}]}).encode()
             endpoint = f'{self.url}/v2/models/{self.model}/infer'
             header = {'Content-Type': 'application/json',
                       'inference-header-content-length': str(len(js))}
+            weights_bytes = weights.astype('<f2', copy=False).reshape(1, WIDTH, WIDTH).tobytes()
 
             def project(query):
                 _check_query(query)
-                body = js + query.astype('<f2', copy=False).tobytes()
+                body = js + query.astype('<f2', copy=False).tobytes() + weights_bytes
                 req = Request(endpoint, data=body, headers=header)
                 try:
                     raw = urlopen(req, timeout=self.timeout).read()
