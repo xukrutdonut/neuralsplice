@@ -15,11 +15,14 @@ from pathlib import Path
 import numpy as np
 
 from .model import INPUT_DIM, OUT_LOGITS, TemporalContext, TemporalNeuralController, featurize_batch, sigmoid, softmax
+from .ov_runtime import OV_BACKEND_DEVICES, OpenVINOStage
 from .shm_bridge import (
     TIER2_ACTION_NONE,
     TIER2_BACKEND_APPLE_ANE_H13,
     TIER2_BACKEND_APPLE_ANE_H14,
     TIER2_BACKEND_CPU_REF,
+    TIER2_BACKEND_INTEL_IGPU,
+    TIER2_BACKEND_INTEL_NPU,
     TIER2_ROUTE_DUAL_QUANT_SPLIT,
     TIER2_ROUTE_KEEP_CURRENT,
     TIER2_ROUTE_XKV_PREFILL_OFFLOAD,
@@ -246,7 +249,7 @@ def _release_inproc_flock(key: tuple[int, int] | None) -> None:
 
 
 class Tier2NeuralEngine:
-    """Run Neural Conductor on Apple ANE or its matched CPU reference."""
+    """Run Neural Conductor on Apple ANE, Intel iGPU/NPU (OpenVINO), or CPU."""
 
     def __init__(
         self,
@@ -269,6 +272,26 @@ class Tier2NeuralEngine:
         self._stages: list[_PreparedStage] = []
         self._lock_key: tuple[int, int] | None = None
         self.backend_kind = TIER2_BACKEND_CPU_REF
+
+        if backend in OV_BACKEND_DEVICES:
+            ov_stages: list[OpenVINOStage] = []
+            try:
+                if self.model.temporal is not None:
+                    ov_stages.append(OpenVINOStage(
+                        self.model.temporal.projection, backend=backend, batch=64, relu=True))
+                else:
+                    ov_stages.append(OpenVINOStage(self.model.W1, backend=backend, batch=1, relu=True))
+                    ov_stages.append(OpenVINOStage(self.model.W2, backend=backend, batch=1, relu=True))
+                    ov_stages.append(OpenVINOStage(self.model.W3, backend=backend, batch=1, relu=False))
+            except BaseException:
+                for st in ov_stages:
+                    st.close()
+                raise
+            self._stages = ov_stages
+            self.backend_kind = {
+                "GPU": TIER2_BACKEND_INTEL_IGPU,
+                "NPU": TIER2_BACKEND_INTEL_NPU,
+            }.get(ov_stages[0].device, TIER2_BACKEND_CPU_REF)
 
         want_ane = backend == "ane" or (backend == "auto" and ane_device_available() and self.pkg_meta is not None)
         if want_ane:

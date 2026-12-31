@@ -334,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Live Neural Conductor verification on ANE")
     ap.add_argument("--pkg", type=Path, default=THIS_DIR / "artifacts" / "h13")
     ap.add_argument("--receipts", type=Path, default=THIS_DIR.parent / "receipts")
-    ap.add_argument("--backend", default="auto", choices=["auto", "ane", "cpu"])
+    ap.add_argument("--backend", default="auto", choices=["auto", "ane", "cpu", "igpu", "npu", "ov"])
     ap.add_argument("--iters", type=int, default=200)
     ap.add_argument("--out-json", type=Path, default=None)
     args = ap.parse_args(argv)

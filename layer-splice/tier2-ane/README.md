@@ -157,6 +157,31 @@ that directory with the shipped H13 package, `--backend ane` and `--iters`
 equal to the cohort's window count. Compare `real_results` and
 `period_or_misses` under `proactive_spiral_lead_time`, not pooled counts.
 
+## Intel iGPU / NPU backend (OpenVINO)
+
+`--backend igpu` (device `GPU`, alias `ov-gpu`), `npu` (`NPU`, alias `ov-npu`)
+and `ov` (first of GPU, NPU, CPU) compile the same fp16 matmul(+ReLU) stages
+with OpenVINO and run them on a non-Apple host. The backend is the
+`OpenVINOStage` provider in `tier2_ane/ov_runtime.py`; the engine switches the
+shm `backend_kind` to `TIER2_BACKEND_INTEL_IGPU` (5) or
+`TIER2_BACKEND_INTEL_NPU` (6), added to `include/tier2_shm.h`.
+
+On the measured Intel Core Ultra host (Arc 140T iGPU, H13 package,
+`OPENBLAS_NUM_THREADS=4` on 8 cores) the full `infer_window` is 0,89 ms p50
+on the iGPU versus 1,30 ms on the CPU reference, and the projection alone is
+0,35 ms versus 1,02 ms. GPU parity is `max_abs_logit_diff` 3,3e-3 with
+identical MoE-K, phase-route and spiral decisions. The gain is diluted by the
+CPU encode/decode and the 256-wide readout that stay on the host, and it
+shrinks when the iGPU is busy with generation: the raw stage inference rises
+from 0,14 ms to ~0,36 ms while OVMS decodes. The Intel NPU compiles to
+the same graph but its graph-launch cost makes it slower than CPU
+(1,15 ms end to end). Do not promise generation speedup from this backend.
+
+```sh
+python3 live_ane_verify.py --pkg artifacts/h13 --backend igpu --iters 100 --out-json verify-igpu.json
+python3 -m tier2_ane.worker --shm PATH --pkg artifacts/h13 --backend igpu
+```
+
 ## Usage
 
 `splice serve --tier2-shm PATH --tier2-pkg artifacts/h13` launches the

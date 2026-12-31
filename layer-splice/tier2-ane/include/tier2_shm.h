@@ -59,7 +59,9 @@ typedef enum tier2_backend_kind {
     TIER2_BACKEND_CPU_REF           = 1u,
     TIER2_BACKEND_APPLE_ANE_H13     = 2u,
     TIER2_BACKEND_APPLE_ANE_H14     = 3u,
-    TIER2_BACKEND_APPLE_COREML_ANE  = 4u
+    TIER2_BACKEND_APPLE_COREML_ANE  = 4u,
+    TIER2_BACKEND_INTEL_IGPU        = 5u,
+    TIER2_BACKEND_INTEL_NPU         = 6u
 } tier2_backend_kind_t;
 
 typedef struct tier2_shm_header {

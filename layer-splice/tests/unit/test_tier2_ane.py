@@ -30,6 +30,7 @@ from tier2_ane.model import TemporalNeuralController, train_controller  # noqa: 
 from tier2_ane.shm_bridge import (  # noqa: E402
     TIER2_ACTION_ADJUST_SAMPLING,
     TIER2_BACKEND_CPU_REF,
+    TIER2_BACKEND_INTEL_IGPU,
     TIER2_ROUTE_XKV_PREFILL_OFFLOAD,
     TIER2_SHM_BYTES,
     Tier2Advisory,
@@ -459,6 +460,39 @@ def test_live_apple_ane_hardware_execution() -> None:
         assert rep["ane_sysfs_delta"]["jobs_delta"] > 0
     if rep["gpu_contention_check"] is not None:
         assert rep["gpu_contention_check"]["tier2_process_gpu_fds"] == 0
+
+
+def _openvino_device_available(kind: str) -> bool:
+    try:
+        import openvino as ov
+    except Exception:
+        return False
+    try:
+        return kind in ov.Core().available_devices
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(
+    not _openvino_device_available("GPU"), reason="OpenVINO GPU device not available"
+)
+def test_live_intel_igpu_conductor_parity_and_latency() -> None:
+    """The same fp16 stages run on the Intel iGPU via OpenVINO with decision parity."""
+    sys.path.insert(0, str(TIER2_DIR))
+    from live_ane_verify import verify_live_ane  # noqa: E402
+    from tier2_ane.shm_bridge import TIER2_BACKEND_INTEL_IGPU  # noqa: E402
+
+    rep = verify_live_ane(ARTIFACTS_H13, receipts_dir=RECEIPTS_DIR, bench_iters=100, warmup=10, backend="igpu")
+    assert rep["backend_kind"] == TIER2_BACKEND_INTEL_IGPU
+    assert rep["ane_hardware_active"] is True
+    assert rep["numerical_parity"]["max_abs_logit_diff"] < 0.05
+    assert rep["numerical_parity"]["moe_k_decision_match_rate"] == 1.0
+    assert rep["numerical_parity"]["phase_route_decision_match_rate"] == 1.0
+    assert rep["numerical_parity"]["spiral_alert_match_rate"] == 1.0
+    assert rep["latency_us"]["ane_p50_us"] < 5000.0
+    lead = rep["proactive_spiral_lead_time"]
+    assert lead["catch_rate"] >= 0.85
+    assert lead["lead_tokens_p50"] >= 8.0
 
 
 def test_advisory_file_is_owner_only_on_reuse(tmp_path):
