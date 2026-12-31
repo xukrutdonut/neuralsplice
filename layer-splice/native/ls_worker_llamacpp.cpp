@@ -622,14 +622,23 @@ int main(int argc, char ** argv) {
         // Implicit GGML default is 4 threads, which throttles CPU-mapped
         // table lookups (PLE/expert) during prefill. Default to the host's
         // usable cores, capped at 32; --threads still overrides exactly.
+        // LS_WORKER_THREADS pins the count for the door supervisor (which
+        // has no --threads knob): on hybrid P/E CPUs hc (all threads)
+        // collapses throughput, P-core count avoids the spin-barrier stall.
+        const char *env_thr = std::getenv("LS_WORKER_THREADS");
+        int env_n = env_thr ? atoi(env_thr) : 0;
+        if (env_n > 0) {
+            n_threads = env_n;
+        } else {
 #ifdef _WIN32
-        SYSTEM_INFO si;
-        GetSystemInfo(&si);
-        long hc = (long) si.dwNumberOfProcessors;
+            SYSTEM_INFO si;
+            GetSystemInfo(&si);
+            long hc = (long) si.dwNumberOfProcessors;
 #else
-        long hc = sysconf(_SC_NPROCESSORS_ONLN);
+            long hc = sysconf(_SC_NPROCESSORS_ONLN);
 #endif
-        n_threads = hc > 0 ? (int) std::min<long>(hc, 32) : 4;
+            n_threads = hc > 0 ? (int) std::min<long>(hc, 32) : 4;
+        }
     }
     cparams.n_threads = n_threads;
     cparams.n_threads_batch = n_threads;
